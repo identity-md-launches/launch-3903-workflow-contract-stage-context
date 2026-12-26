@@ -1,0 +1,34 @@
+# Security and independent-review handoff
+
+This document records implementation choices and local validation, not an independent audit. A separate contributor must review the accepted source and the later `launch.json` before release. Source publication, signed-artifact/policy linkage, admission, explorer verification and production deployment belong to launch services.
+
+## Boundaries
+
+- Applications have no owner/admin controls. `launchOwner` only receives immutable payment shares and ERC-2981 royalties. Constructors explicitly receive it and perform no dependency calls. Review the manifest beneficiary and dependency references, not factory caller identity.
+- The accepted Level and Theme implementations must be the Art dependencies; the accepted three NFTs must be the Spotlight dependencies. References are immutable. No proxy, delegatecall, external linked library, initializer, dynamic constructor argument, or dependency deployment is used.
+- Art is the sole custody contract. Listing/cancellation/sale and every payment path share a storage-based OpenZeppelin reentrancy guard. ERC-721 transfers still allow standard callbacks; the internal one-use escrow flag is consumed before any such callback.
+- ETH transfers happen only in the common withdrawal function, after the caller's balance is cleared and `totalPending` reduced. Failure reverts everything. `withdrawTo` deliberately allows the creditor to nominate a destination; it cannot select a different creditor or amount.
+- Level/Theme holder queries are static calls before safe mint callbacks. Only current ownership at that snapshot determines new royalties. Earlier credits are never moved with the NFT. No external ETH recipient is called during allocation.
+- Incoming sale/mint/boost ETH is exactly reconciled to credits. Absent referrals and integer dust go to the launch beneficiary. `Math.mulDiv` handles unbounded price arithmetic in royalty reporting. Forced ETH cannot create an entitlement.
+- Listings bind purchases to a fresh, monotonically increasing listing ID. Prices are fixed and there is no privileged repricing or cancellation. Standard receiver rejection rolls back the complete sale.
+- Polygon and pose payloads are bounded and strictly numeric. Metadata has no arbitrary user text, script, external resource or mutable URL. Theme and Level data cannot be changed or burned. Art burn archives its payload, with live-token metadata endpoints reverting afterward.
+
+## Local checks
+
+The Foundry tests use no environment reads/writes, FFI, filesystem cheatcodes, forks, keys, or network endpoints. They run with the assignment's fuzz seed. Tests cover token supply/transfers, optional and coincident royalty recipients, current-holder royalties, all 43 set indices, input limits, malformed polygons and themes, all theme modes, exact fee failures, stale listings, escrow authorization, burn/transfer/mask counts, receiver failure, callback forwarding, custody-deposit rejection, ETH failure/redirection, reentrancy, spotlight histories, constructor execution without deployed dependencies, runtime size, and the protected-check reachable-opcode scan.
+
+Stateful invariants use seven randomized actions: mint, transfer, list, buy, cancel, burn and withdraw. After transitions they reconcile credits plus withdrawals against all recorded payments, compare balances and masks with live token ownership, verify escrow/listing agreement, and verify immutable original brokers. The configured campaign is 128 runs × 64 calls, with unexpected reverts treated as failures. Maximum-size payload tests bound mint/render gas against a conservative 15 million, and actual on-chain metadata is separately decoded with standard JSON and XML parsers. The browser codec tests check exact wire bytes and reject silent truncation/rounding.
+
+Foundry's built-in source lint is heuristic. The withdrawal `call` is an intentional caller-authorized payment protected by CEI and `nonReentrant`; numeric-to-int16 casts deliberately reinterpret validated two-byte two's-complement values; row-layout integer division is intentional. Local default-value and loop-validation warnings do not indicate uninitialized storage. No lint suppression changes execution. No Slither or Mythril run, production transaction, or independent audit is claimed here.
+
+## Assumptions and limitations to review
+
+1. **Catalog interpretation:** set index is not on-chain certification of a specific named shape set. The complete outline dictionary is supplied by the minter and stored with the art. The frontend owns the 43-entry catalog and canonical geometry. The contracts validate lossless bounded representations, not tiling correctness or solved levels.
+2. **Asset reachability:** no administrator can recover accidental assets. Users must select creditors able to call `withdraw` or `withdrawTo`. Ordinary ERC-721 transfers can put Level/Theme tokens into an address that cannot operate them; resulting future royalty credits may be unclaimable. Safe transfer should be the client default.
+3. **Market boundaries:** resale splits are enforced only inside Art escrow. ERC-2981 is advisory elsewhere; fee-free gifts and ordinary transfers are possible. Brokers are caller-designated, not authenticated referral claims. Self-referrals and self-purchases are allowed.
+4. **Rounding:** all non-beneficiary resale shares floor individually; beneficiary takes the remainder. A minimum resale price was not requested, so a one-wei listing is valid and percentage splits are coarse at small values.
+5. **Immutable snapshots:** Theme epoch freezes a phase; there is no wall-clock animation or editor. Level/Theme have no burn endpoint to prevent dangling references. A new design requires a new mint. NFT SVGs are polygons; exact mathematical curves/irrational coordinates are represented only to the precision the game can encode as integer polygon vertices.
+6. **Public data:** geometry, royalties, wallet activity and boosts are public. Spotlight does not moderate, promise exposure, refund, or delete historical entries. The frontend can label burned tokens and organize or filter history without changing it.
+7. **Operational gas:** bounded geometry is still costly on Ethereum. The frontend must estimate each transaction and RPC render request and explain storage costs. Tests of worst-case permitted payloads do not guarantee every public RPC will accept that gas or response size.
+
+Independent review should prioritize the original broker and ledger invariants, one-use custody permission during callback paths, owner/approval checks, beneficiary/constructor linkage in the manifest, exact primary and secondary economics, and the documented data-format choices. Any concrete source/constructor/policy/authorization mismatch remains a review finding; services' later attestation and admission do not substitute for that review.
