@@ -63,6 +63,27 @@ contract CreationTest is Fixture {
         assertEq(art.pendingWithdrawals(themeHolder), 0.0005 ether);
     }
 
+    /// A plain transferFrom can park a Level or Theme at the Art contract, which can never withdraw.
+    function test_levelOrThemeHeldByArtContractPaysLaunchOwner() public {
+        PlaneArtData.Art memory a = defaultArt(5);
+        a.levelId = mintLevel(5);
+        a.themeId = mintTheme();
+        vm.prank(levelHolder);
+        levels.transferFrom(levelHolder, address(art), a.levelId);
+        vm.prank(themeHolder);
+        themes.transferFrom(themeHolder, address(art), a.themeId);
+        vm.prank(alice);
+        art.mint{value: FEE}(a, address(0));
+        assertEq(art.pendingWithdrawals(address(art)), 0);
+        assertEq(art.pendingWithdrawals(treasury), FEE);
+        vm.prank(alice);
+        art.mint{value: FEE}(a, original);
+        assertEq(art.pendingWithdrawals(address(art)), 0);
+        assertEq(art.pendingWithdrawals(original), 0.00075 ether);
+        assertEq(art.pendingWithdrawals(treasury), 2 * FEE - 0.00075 ether);
+        assertEq(art.totalPending(), 2 * FEE);
+    }
+
     function test_allFortyThreeSetsAndZeroInvalid() public {
         for (uint8 i = 1; i <= 43; ++i) {
             mintArt(alice, i, address(0));

@@ -105,6 +105,9 @@ contract PlaneArtNFT is ERC721, IERC4906, IERC2981, PullPayments {
             if (levels.setIndexOf(artwork.levelId) != artwork.setIndex) revert LevelSetMismatch();
         }
         if (artwork.themeId != 0) themeHolder = themes.ownerOf(artwork.themeId);
+        // This contract can never withdraw, so a Level or Theme parked here counts as an absent recipient.
+        if (levelHolder == address(this)) levelHolder = address(0);
+        if (themeHolder == address(this)) themeHolder = address(0);
         tokenId = ++totalMinted;
         _artworks[tokenId] = artwork;
         originalBroker[tokenId] = broker;

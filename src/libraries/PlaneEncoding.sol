@@ -5,11 +5,6 @@ import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 
 /// @notice Big-endian, signed-two's-complement codecs. No raw user text is ever inserted in SVG/JSON.
 library PlaneEncoding {
-    struct Point {
-        int256 x;
-        int256 y;
-    }
-
     uint256 internal constant MAX_VERTICES = 128;
     uint256 internal constant MAX_POSES = 128;
     uint256 internal constant MAX_PROTOTYPES = 16;
@@ -41,28 +36,31 @@ library PlaneEncoding {
     function validatePolygon(bytes memory data) internal pure {
         uint256 n = data.length / 4;
         if (data.length % 4 != 0 || n < 3 || n > MAX_VERTICES) revert InvalidPolygon();
-        // Decode once rather than repeatedly indexing packed bytes inside the quadratic edge check.
-        Point[] memory vertices = new Point[](n);
+        // Decode once rather than repeatedly indexing packed bytes inside the quadratic edge check. The
+        // first vertex is repeated after the last, so edge k always runs from entry k to entry k + 1.
+        int256[] memory xs = new int256[](n + 1);
+        int256[] memory ys = new int256[](n + 1);
         for (uint256 i; i < n; ++i) {
-            (int256 x, int256 y) = point(data, i);
-            vertices[i] = Point(x, y);
+            (xs[i], ys[i]) = point(data, i);
         }
+        xs[n] = xs[0];
+        ys[n] = ys[0];
         int256 area = 0;
         for (uint256 i; i < n; ++i) {
-            Point memory a = vertices[i];
-            Point memory b = vertices[(i + 1) % n];
-            area += a.x * b.y - b.x * a.y;
-            if (a.x == b.x && a.y == b.y) revert InvalidPolygon();
+            int256 ax = xs[i];
+            int256 ay = ys[i];
+            int256 abx = xs[i + 1] - ax;
+            int256 aby = ys[i + 1] - ay;
+            area += _cross(ax, ay, abx, aby);
+            if (abx == 0 && aby == 0) revert InvalidPolygon();
             // Adjacent edges may meet, but cannot double back over one another.
-            Point memory p = vertices[(i + n - 1) % n];
-            if (_cross(p, a, b) == 0 && (p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y) > 0) {
-                revert InvalidPolygon();
-            }
-            for (uint256 j = i + 1; j < n; ++j) {
-                if (j == i + 1 || (i == 0 && j == n - 1)) continue;
-                // Nonadjacent duplicate vertices are also detected as endpoint intersections.
-                if (_intersects(a, b, vertices[j], vertices[(j + 1) % n])) revert InvalidPolygon();
-            }
+            uint256 previous = (i == 0 ? n : i) - 1;
+            int256 px = xs[previous] - ax;
+            int256 py = ys[previous] - ay;
+            if (_cross(px, py, abx, aby) == 0 && px * abx + py * aby > 0) revert InvalidPolygon();
+            // Edge 0 is also adjacent to the closing edge n - 1.
+            // Nonadjacent duplicate vertices are also detected as endpoint intersections.
+            if (_meetsLaterEdge(xs, ys, i, i == 0 ? n - 1 : n)) revert InvalidPolygon();
         }
         if (area == 0) revert InvalidPolygon();
     }
@@ -157,39 +155,65 @@ library PlaneEncoding {
         return string(result);
     }
 
-    function _cross(Point memory a, Point memory b, Point memory c) private pure returns (int256) {
+    /// @dev The cross product u x v of two vectors.
+    function _cross(int256 ux, int256 uy, int256 vx, int256 vy) private pure returns (int256) {
         // All coordinates were decoded from int16. Differences are at most 65535, so even
         // the difference of products fits in int64, far inside int256's range.
         unchecked {
-            return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            return ux * vy - uy * vx;
         }
     }
 
-    function _between(int256 a, int256 b, int256 c) private pure returns (bool) {
-        return (a <= c && c <= b) || (b <= c && c <= a);
-    }
-
-    function _intersects(Point memory a, Point memory b, Point memory c, Point memory d)
+    /// @dev Whether edge `i` meets any of the edges i + 2 .. end - 1. Works on stack values: the worst
+    /// 128-vertex ring makes about 8,000 of these checks and must fit in one Ethereum transaction.
+    function _meetsLaterEdge(int256[] memory xs, int256[] memory ys, uint256 i, uint256 end)
         private
         pure
         returns (bool)
     {
-        // Disjoint axis-aligned bounds cannot intersect. This also keeps long silhouette rings affordable.
-        if (
-            (a.x > b.x ? a.x : b.x) < (c.x < d.x ? c.x : d.x)
-                || (c.x > d.x ? c.x : d.x) < (a.x < b.x ? a.x : b.x)
-                || (a.y > b.y ? a.y : b.y) < (c.y < d.y ? c.y : d.y)
-                || (c.y > d.y ? c.y : d.y) < (a.y < b.y ? a.y : b.y)
-        ) return false;
-        int256 c1 = _cross(a, b, c);
-        int256 c2 = _cross(a, b, d);
-        if ((c1 < 0 && c2 < 0) || (c1 > 0 && c2 > 0)) return false;
-        int256 c3 = _cross(c, d, a);
-        int256 c4 = _cross(c, d, b);
-        if (c1 == 0 && _between(a.x, b.x, c.x) && _between(a.y, b.y, c.y)) return true;
-        if (c2 == 0 && _between(a.x, b.x, d.x) && _between(a.y, b.y, d.y)) return true;
-        if (c3 == 0 && _between(c.x, d.x, a.x) && _between(c.y, d.y, a.y)) return true;
-        if (c4 == 0 && _between(c.x, d.x, b.x) && _between(c.y, d.y, b.y)) return true;
-        return ((c1 < 0 && c2 > 0) || (c1 > 0 && c2 < 0)) && ((c3 < 0 && c4 > 0) || (c3 > 0 && c4 < 0));
+        // Indices are bounded by MAX_VERTICES. Every vertex is taken relative to the start of edge i, so
+        // each term is at most 65535, each cross product fits in int64 and a product of two in int128.
+        unchecked {
+            uint256 j = i + 2;
+            if (j >= end) return false;
+            int256 ax = xs[i];
+            int256 ay = ys[i];
+            int256 bx = xs[i + 1] - ax;
+            int256 by = ys[i + 1] - ay;
+            int256 cx = xs[j] - ax;
+            int256 cy = ys[j] - ay;
+            // Side of edge i's line on which each later vertex lies. An edge ends where the next one
+            // starts, so every vertex is classified once and carried into the next iteration.
+            int256 c1 = bx * cy - by * cx;
+            while (j < end) {
+                ++j;
+                int256 dx = xs[j] - ax;
+                int256 dy = ys[j] - ay;
+                int256 c2 = bx * dy - by * dx;
+                // A positive product means both ends are strictly on one side: no contact with edge i.
+                if (c1 * c2 <= 0) {
+                    if (c1 == 0 && c2 == 0) {
+                        // Collinear edges meet exactly when their spans along the shared line overlap.
+                        if (bx != 0 ? _overlaps(bx, cx, dx) : _overlaps(by, cy, dy)) return true;
+                    } else if ((cx * dy - cy * dx) * ((dx - cx) * (by - cy) - (dy - cy) * (bx - cx)) <= 0) {
+                        // The later edge touches or crosses edge i's line, and edge i's two ends are not
+                        // strictly on one side of the later edge's line either: the edges meet.
+                        return true;
+                    }
+                }
+                cx = dx;
+                cy = dy;
+                c1 = c2;
+            }
+            return false;
+        }
+    }
+
+    /// @dev Whether the span between `c` and `d` shares a point with the span between 0 and `b`.
+    function _overlaps(int256 b, int256 c, int256 d) private pure returns (bool) {
+        // Disjoint only when c and d both lie outside the span and on the same side of it.
+        unchecked {
+            return !(c * (c - b) > 0 && d * (d - b) > 0 && c * d > 0);
+        }
     }
 }
