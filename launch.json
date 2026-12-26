@@ -1,0 +1,34 @@
+{
+  "kind": "evm_project",
+  "token": {
+    "contract": "LaunchToken",
+    "name": "Tiled Planes",
+    "symbol": "PLANES",
+    "decimals": 18
+  },
+  "contracts": [
+    {
+      "contract": "PlaneLevelCascade",
+      "constructorArgs": ["$owner"]
+    },
+    {
+      "contract": "PlaneThemeNFT",
+      "constructorArgs": ["$owner"]
+    },
+    {
+      "contract": "PlaneArtNFT",
+      "constructorArgs": ["$owner", "$contract:PlaneLevelCascade", "$contract:PlaneThemeNFT"]
+    },
+    {
+      "contract": "PlaneSpotlight",
+      "constructorArgs": ["$owner", "$contract:PlaneArtNFT", "$contract:PlaneLevelCascade", "$contract:PlaneThemeNFT"]
+    }
+  ],
+  "pool": {
+    "pairedCurrency": "0xd34a99bc0f67ae1bbd63c660e6d0b0dd03e263b7",
+    "fee": 12500,
+    "tickSpacing": 60,
+    "initialPrice": "79228162514264337593543950336"
+  },
+  "notes": "PlaneLevelCascade (ERC-721 puzzle levels) and PlaneThemeNFT (ERC-721 colour/pattern themes) each charge a 0.005 ETH mint fee credited by pull payment to launchOwner ($owner). PlaneArtNFT(launchOwner, levels, themes) mints tile arrangements for 0.005 ETH, splitting 2500 bps to the level holder, 1000 bps to the theme holder, 1500 bps to a referring broker and the remainder to launchOwner; its built-in fixed-price escrow pays 9000 bps seller, 550 bps original broker, 250 bps buyer broker and 200 bps launchOwner, and royaltyInfo reports 200 bps to launchOwner. PlaneSpotlight(launchOwner, art, levels, themes) records boosts of at least 0.002 ETH credited to launchOwner. launchOwner is only a payment beneficiary: there are no admin, owner-only, pause or upgrade functions, and every account withdraws its own credit. Constructors make no external calls."
+}
