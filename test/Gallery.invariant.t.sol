@@ -75,10 +75,20 @@ contract GalleryHandler is Test {
         PlaneSpotlight.Kind kind = level ? PlaneSpotlight.Kind.Level : PlaneSpotlight.Kind.Theme;
         uint256 id = _id(kind, seed);
         address from = holder[kind][id];
-        address recipient = _actor(next);
+        // A parent parked at the Art contract can never move again.
+        if (from == address(art)) return;
+        IERC721 collection = IERC721(address(applications[uint8(kind)]));
+        address recipient = next % 8 == 0 ? address(art) : _actor(next);
         vm.prank(from);
-        IERC721(address(applications[uint8(kind)])).safeTransferFrom(from, recipient, id);
+        if (recipient == address(art)) collection.transferFrom(from, recipient, id);
+        else collection.safeTransferFrom(from, recipient, id);
         holder[kind][id] = recipient;
+    }
+
+    /// @dev Art cannot withdraw, so the beneficiary earns the share of a parent parked there.
+    function _royaltyPayee(PlaneSpotlight.Kind kind, uint256 id) private view returns (address) {
+        address owner = holder[kind][id];
+        return owner == address(art) ? actors[0] : owner;
     }
 
     function mintChild(uint256 player, uint256 levelSeed, uint256 themeSeed, uint256 brokerSeed) external {
@@ -95,8 +105,8 @@ contract GalleryHandler is Test {
         assertEq(id, issued[PlaneSpotlight.Kind.Art]);
         holder[PlaneSpotlight.Kind.Art][id] = creator;
         referral[id] = broker;
-        owed[art][holder[PlaneSpotlight.Kind.Level][level]] += 0.00125 ether;
-        owed[art][holder[PlaneSpotlight.Kind.Theme][theme]] += 0.0005 ether;
+        owed[art][_royaltyPayee(PlaneSpotlight.Kind.Level, level)] += 0.00125 ether;
+        owed[art][_royaltyPayee(PlaneSpotlight.Kind.Theme, theme)] += 0.0005 ether;
         owed[art][broker] += 0.00075 ether;
         owed[art][actors[0]] += 0.0025 ether;
     }
